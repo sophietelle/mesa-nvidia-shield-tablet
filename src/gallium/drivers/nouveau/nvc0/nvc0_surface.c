@@ -2014,13 +2014,14 @@ nvc0_blit(struct pipe_context *pipe, const struct pipe_blit_info *info)
    if (info->num_window_rectangles > 0 || info->window_rectangle_include)
       eng3d = true;
 
+   nvc0_zcull_resource_written(nvc0, info->dst.resource);
+
    simple_mtx_lock(&nvc0->screen->state_lock);
 
    /* The 3D engine runs blits in order with the draws, and switching to the 2D
     * engine and back waits for idle, so keep blits in the batch.
     */
    nvc0_batch_prepare(nvc0, batchable);
-   nvc0_zcull_resource_written(nvc0, info->dst.resource);
 
    if (nvc0->screen->num_occlusion_queries_active)
       IMMED_NVC0(push, NVC0_3D(SAMPLECNT_ENABLE), 0);
