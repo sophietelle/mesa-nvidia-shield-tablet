@@ -910,12 +910,12 @@ nvc0_clear(struct pipe_context *pipe, unsigned buffers,
    unsigned i, j, k;
    uint32_t mode = 0;
 
+   simple_mtx_lock(&nvc0->screen->state_lock);
+
    /* Clears are ordered with the draws, and most render passes start with one,
     * so keep them in the batch.
     */
    nvc0_batch_prepare(nvc0, batchable);
-
-   simple_mtx_lock(&nvc0->screen->state_lock);
 
    /* don't need NEW_BLEND, COLOR_MASK doesn't affect CLEAR_BUFFERS */
    if (!nvc0_state_validate_3d(nvc0, NVC0_NEW_3D_FRAMEBUFFER))
@@ -1875,13 +1875,6 @@ nvc0_blit(struct pipe_context *pipe, const struct pipe_blit_info *info)
       return;
    }
 
-   /* The 3D engine runs blits in order with the draws, and switching to the 2D
-    * engine and back waits for idle, so keep blits in the batch.
-    */
-   nvc0_batch_prepare(nvc0, batchable);
-
-   nvc0_zcull_resource_written(nvc0, info->dst.resource);
-
    if (util_format_is_depth_or_stencil(info->dst.resource->format)) {
       if (!(info->mask & PIPE_MASK_ZS))
          return;
@@ -1951,6 +1944,13 @@ nvc0_blit(struct pipe_context *pipe, const struct pipe_blit_info *info)
       eng3d = true;
 
    simple_mtx_lock(&nvc0->screen->state_lock);
+
+   /* The 3D engine runs blits in order with the draws, and switching to the 2D
+    * engine and back waits for idle, so keep blits in the batch.
+    */
+   nvc0_batch_prepare(nvc0, batchable);
+   nvc0_zcull_resource_written(nvc0, info->dst.resource);
+
    if (nvc0->screen->num_occlusion_queries_active)
       IMMED_NVC0(push, NVC0_3D(SAMPLECNT_ENABLE), 0);
 
