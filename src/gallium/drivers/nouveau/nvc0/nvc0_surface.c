@@ -1865,6 +1865,7 @@ nvc0_blit(struct pipe_context *pipe, const struct pipe_blit_info *info)
 {
    struct nvc0_context *nvc0 = nvc0_context(pipe);
    struct nouveau_pushbuf *push = nvc0->base.pushbuf;
+   const bool batchable = nvc0->draw_batch_limit && !nvc0->cond_query;
    bool eng3d = false;
 
    if (info->src.box.width == 0 || info->src.box.height == 0 ||
@@ -1874,7 +1875,10 @@ nvc0_blit(struct pipe_context *pipe, const struct pipe_blit_info *info)
       return;
    }
 
-   nvc0_batch_flush(nvc0);
+   /* The 3D engine runs blits in order with the draws, and switching to the 2D
+    * engine and back waits for idle, so keep blits in the batch.
+    */
+   nvc0_batch_prepare(nvc0, batchable);
 
    nvc0_zcull_resource_written(nvc0, info->dst.resource);
 
@@ -1950,6 +1954,12 @@ nvc0_blit(struct pipe_context *pipe, const struct pipe_blit_info *info)
    if (nvc0->screen->num_occlusion_queries_active)
       IMMED_NVC0(push, NVC0_3D(SAMPLECNT_ENABLE), 0);
 
+   if (batchable && eng3d &&
+       nv04_resource(info->src.resource)->status & NOUVEAU_BUFFER_STATUS_GPU_WRITING) {
+      IMMED_NVC0(push, NVC0_3D(SERIALIZE), 0);
+      IMMED_NVC0(push, NVC0_3D(TEX_CACHE_CTL), 0);
+   }
+
    if (!eng3d)
       nvc0_blit_eng2d(nvc0, info);
    else
@@ -1957,7 +1967,21 @@ nvc0_blit(struct pipe_context *pipe, const struct pipe_blit_info *info)
 
    if (nvc0->screen->num_occlusion_queries_active)
       IMMED_NVC0(push, NVC0_3D(SAMPLECNT_ENABLE), 1);
-   PUSH_KICK(push);
+
+   if (batchable) {
+      if (eng3d) {
+         /* the blit dropped the reference to the shader code */
+         nvc0->draw_batch_has_text = false;
+         IMMED_NVC0(push, NVC0_3D(SERIALIZE), 0);
+      }
+      /* The texture cache isn't flushed for textures that stay bound, or for
+       * new views of the destination.
+       */
+      IMMED_NVC0(push, NVC0_3D(TEX_CACHE_CTL), 0);
+      nvc0_batch_add(nvc0);
+   } else {
+      PUSH_KICK(push);
+   }
    simple_mtx_unlock(&nvc0->screen->state_lock);
 
    NOUVEAU_DRV_STAT(&nvc0->screen->base, tex_blit_count, 1);
