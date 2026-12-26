@@ -460,29 +460,30 @@ nouveau_buffer_transfer_map(struct pipe_context *pipe,
    struct nv04_resource *buf = nv04_resource(resource);
 
    if (nv->flush_batch) {
-      /* A write doesn't have to submit the draws before it:
-       * - In GART it goes to memory that they don't use, to a staging buffer,
-       *   or waits for them, which submits them.
-       * - In VRAM (which is what the L2 caches on Tegra) it always goes through
-       *   the pushbuf or a staging buffer. The GPU waits for the draws when it
-       *   switches to the copy. Only a write to a part of the range needs the
-       *   rest, which has to be read back if there is no copy for the CPU.
+      /* Most maps don't have to submit the draws before them:
+       * - In GART, the CPU gets memory that they don't use, a staging buffer,
+       *   or waits for a fence, which submits them.
+       * - In VRAM (which is what the L2 caches on Tegra), reads use the copy
+       *   for the CPU, and writes go through the pushbuf or a staging buffer.
+       *   The GPU waits for the draws when it switches to the copy.
+       *   But without a valid copy for the CPU, the contents have to be read
+       *   back, unless they're all replaced.
        */
-      const bool write_only =
+      const bool user = buf->status & (NOUVEAU_BUFFER_STATUS_USER_PTR |
+                                       NOUVEAU_BUFFER_STATUS_USER_MEMORY);
+      const bool cached =
+         buf->data && !(buf->status & NOUVEAU_BUFFER_STATUS_GPU_WRITING);
+      const bool replaced =
          (usage & PIPE_MAP_WRITE) && !(usage & PIPE_MAP_READ) &&
-         !(buf->status & (NOUVEAU_BUFFER_STATUS_USER_PTR |
-                          NOUVEAU_BUFFER_STATUS_USER_MEMORY));
-      const bool no_readback =
-         (usage & NOUVEAU_TRANSFER_DISCARD) ||
-         (buf->data && !(buf->status & NOUVEAU_BUFFER_STATUS_GPU_WRITING)) ||
-         !util_ranges_intersect(&buf->valid_buffer_range,
-                                box->x, box->x + box->width);
+         ((usage & NOUVEAU_TRANSFER_DISCARD) ||
+          !util_ranges_intersect(&buf->valid_buffer_range,
+                                 box->x, box->x + box->width));
 
       /* The staging buffer of a copy can only be freed after the batch was
        * submitted, so don't collect large ones. */
-      if (!write_only ||
+      if (user ||
           (buf->domain != NOUVEAU_BO_GART &&
-           !(buf->domain == NOUVEAU_BO_VRAM && no_readback &&
+           !(buf->domain == NOUVEAU_BO_VRAM && (cached || replaced) &&
              box->width <= NOUVEAU_BATCH_STAGING_MAX)))
          nv->flush_batch(nv);
    }
