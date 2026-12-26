@@ -401,7 +401,6 @@ nouveau_buffer_cache(struct nouveau_context *nv, struct nv04_resource *buf)
    return ret;
 }
 
-
 /* Checks whether it is possible to completely discard the memory backing this
  * resource. This can be useful if we would otherwise have to wait for a read
  * operation to complete on this data.
